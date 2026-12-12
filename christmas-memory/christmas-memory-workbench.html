@@ -1276,67 +1276,6 @@
       return photos.map(({ objectUrl, ...photo }) => photo);
     }
 
-    // Restore uploaded photos, then fall back to the copies shipped with this page.
-    let restoredPhotos = [];
-    let photoStorageAvailable = true;
-    try {
-      const savedPhotoSet = await readLockedPhotoSet();
-      if (Array.isArray(savedPhotoSet?.files) && savedPhotoSet.files.length > 0 && !isBundledPhotoSet(savedPhotoSet)) {
-        const { photos, errors } = await loadPhotoItems(
-          savedPhotoSet.files,
-          async (savedFile) => {
-            if (!(savedFile.blob instanceof Blob)) {
-              throw new Error('Saved photo does not contain a valid image blob.');
-            }
-            const objectUrl = URL.createObjectURL(savedFile.blob);
-            try {
-              const image = await loadPhotoImage(objectUrl);
-              savedPhotoObjectUrls.push(objectUrl);
-              return { image, aspect: image.naturalWidth / Math.max(1, image.naturalHeight) };
-            } catch (error) {
-              URL.revokeObjectURL(objectUrl);
-              throw error;
-            }
-          },
-          'Saved photo restore'
-        );
-        restoredPhotos.push(...photos);
-        if (errors.length > 0) {
-          showToast(`无法恢复 ${errors.length} 张本机保存的作品图。`, 'warn');
-        }
-      }
-    } catch (error) {
-      photoStorageAvailable = false;
-      console.error('Photo storage error:', error);
-      showToast(`无法读取本机照片存储：${error.message}`, 'warn');
-    }
-
-    if (restoredPhotos.length === 0) {
-      try {
-        restoredPhotos = await loadBundledPhotos();
-      } catch (error) {
-        console.error('Bundled photo load error:', error);
-        showToast(`无法读取随网页保存的照片：${error.message}`, 'warn');
-      }
-      if (restoredPhotos.length > 0 && photoStorageAvailable) {
-        try {
-          await saveLockedPhotoSet(restoredPhotos.map(({ file }) => file), 'bundled');
-        } catch (error) {
-          console.error('Bundled photo persistence error:', error);
-          showToast(`照片已随网页保留，但本机缓存失败：${error.message}`, 'warn');
-        }
-      }
-      if (restoredPhotos.length === 0) {
-        showToast('网页素材中没有可用照片。', 'warn');
-      }
-    }
-
-    const restoredPhotoCount = restoredPhotos.length;
-    if (restoredPhotoCount > 0) {
-      clearAllPolaroids();
-      restoredPhotos.forEach(({ image, aspect }) => addPolaroidItem(new THREE.Texture(image), aspect, ''));
-    }
-
     const defaultCaptions = [
       'Winter Eve · 冬夜星光',
       'Warm Cocoa · 暖心可可',
@@ -1348,13 +1287,75 @@
       'Together · 岁岁常欢愉'
     ];
 
-    if (restoredPhotoCount === 0) {
-      for (let i = 0; i < defaultCaptions.length; i++) {
-        const c = createDefaultMemoryCanvas(i, defaultCaptions[i]);
-        const tex = new THREE.CanvasTexture(c);
-        addPolaroidItem(tex, 1.0, defaultCaptions[i]);
+    for (let i = 0; i < defaultCaptions.length; i++) {
+      const c = createDefaultMemoryCanvas(i, defaultCaptions[i]);
+      const tex = new THREE.CanvasTexture(c);
+      addPolaroidItem(tex, 1.0, defaultCaptions[i]);
+    }
+
+    async function restorePhotoSet() {
+      // Restore uploaded photos, then fall back to the copies shipped with this page.
+      let restoredPhotos = [];
+      let photoStorageAvailable = true;
+      try {
+        const savedPhotoSet = await readLockedPhotoSet();
+        if (Array.isArray(savedPhotoSet?.files) && savedPhotoSet.files.length > 0 && !isBundledPhotoSet(savedPhotoSet)) {
+          const { photos, errors } = await loadPhotoItems(
+            savedPhotoSet.files,
+            async (savedFile) => {
+              if (!(savedFile.blob instanceof Blob)) {
+                throw new Error('Saved photo does not contain a valid image blob.');
+              }
+              const objectUrl = URL.createObjectURL(savedFile.blob);
+              try {
+                const image = await loadPhotoImage(objectUrl);
+                savedPhotoObjectUrls.push(objectUrl);
+                return { image, aspect: image.naturalWidth / Math.max(1, image.naturalHeight) };
+              } catch (error) {
+                URL.revokeObjectURL(objectUrl);
+                throw error;
+              }
+            },
+            'Saved photo restore'
+          );
+          restoredPhotos.push(...photos);
+          if (errors.length > 0) {
+            showToast(`无法恢复 ${errors.length} 张本机保存的作品图。`, 'warn');
+          }
+        }
+      } catch (error) {
+        photoStorageAvailable = false;
+        console.error('Photo storage error:', error);
+        showToast(`无法读取本机照片存储：${error.message}`, 'warn');
+      }
+
+      if (restoredPhotos.length === 0) {
+        try {
+          restoredPhotos = await loadBundledPhotos();
+        } catch (error) {
+          console.error('Bundled photo load error:', error);
+          showToast(`无法读取随网页保存的照片：${error.message}`, 'warn');
+        }
+        if (restoredPhotos.length > 0 && photoStorageAvailable) {
+          try {
+            await saveLockedPhotoSet(restoredPhotos.map(({ file }) => file), 'bundled');
+          } catch (error) {
+            console.error('Bundled photo persistence error:', error);
+            showToast(`照片已随网页保留，但本机缓存失败：${error.message}`, 'warn');
+          }
+        }
+        if (restoredPhotos.length === 0) {
+          showToast('网页素材中没有可用照片。', 'warn');
+        }
+      }
+
+      if (restoredPhotos.length > 0) {
+        clearAllPolaroids();
+        restoredPhotos.forEach(({ image, aspect }) => addPolaroidItem(new THREE.Texture(image), aspect, ''));
       }
     }
+
+    void restorePhotoSet();
 
     // =========================================================================
     // 8. PHOTO FOCUS & RAYCAST INTERACTION (CLICK / PINCH)
