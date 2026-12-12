@@ -1168,11 +1168,12 @@
       });
     }
 
-    async function saveLockedPhotoSet(files) {
+    async function saveLockedPhotoSet(files, source = 'uploaded') {
       const database = await openPhotoDatabase();
       return new Promise((resolve, reject) => {
         const transaction = database.transaction(PHOTO_STORE_NAME, 'readwrite');
         const record = {
+          source,
           files: files.map((file, index) => {
             const blob = file.blob || file;
             return {
@@ -1207,33 +1208,72 @@
       });
     }
 
+    async function loadPhotoItems(items, loadItem, sourceLabel) {
+      const loaded = new Array(items.length);
+      const errors = [];
+      let nextIndex = 0;
+
+      async function loadNext() {
+        while (nextIndex < items.length) {
+          const index = nextIndex++;
+          try {
+            loaded[index] = await loadItem(items[index], index);
+          } catch (error) {
+            errors.push(error);
+            console.error(`${sourceLabel} error (${index + 1}/${items.length}):`, error);
+          }
+        }
+      }
+
+      await Promise.all(
+        Array.from({ length: Math.min(4, items.length) }, () => loadNext())
+      );
+      return { photos: loaded.filter(Boolean), errors };
+    }
+
     const bundledPhotoPaths = Array.from(
       { length: 34 },
-      (_, index) => `./christmas-memory-photos/photo-${String(index + 1).padStart(2, '0')}.jpg`
+      (_, index) => `./christmas-memory-thumbnails/photo-${String(index + 1).padStart(2, '0')}.jpg`
     );
 
+    function isBundledPhotoSet(photoSet) {
+      return photoSet?.source === 'bundled' || (
+        Array.isArray(photoSet?.files) &&
+        photoSet.files.length === bundledPhotoPaths.length &&
+        photoSet.files.every((file, index) => (
+          file.name === `photo-${String(index + 1).padStart(2, '0')}.jpg`
+        ))
+      );
+    }
+
     async function loadBundledPhotos() {
-      const photos = [];
-      try {
-        for (const path of bundledPhotoPaths) {
+      const { photos, errors } = await loadPhotoItems(
+        bundledPhotoPaths,
+        async (path) => {
           const response = await fetch(path);
           if (!response.ok) throw new Error(`Could not load bundled photo: ${path}`);
           const blob = await response.blob();
           const objectUrl = URL.createObjectURL(blob);
-          const image = await loadPhotoImage(objectUrl);
-          photos.push({
-            file: { name: path.split('/').pop(), blob },
-            image,
-            aspect: image.naturalWidth / Math.max(1, image.naturalHeight),
-            objectUrl
-          });
-        }
-        savedPhotoObjectUrls.push(...photos.map(({ objectUrl }) => objectUrl));
-        return photos.map(({ objectUrl, ...photo }) => photo);
-      } catch (error) {
-        photos.forEach(({ objectUrl }) => URL.revokeObjectURL(objectUrl));
-        throw error;
+          try {
+            const image = await loadPhotoImage(objectUrl);
+            return {
+              file: { name: path.split('/').pop(), blob },
+              image,
+              aspect: image.naturalWidth / Math.max(1, image.naturalHeight),
+              objectUrl
+            };
+          } catch (error) {
+            URL.revokeObjectURL(objectUrl);
+            throw error;
+          }
+        },
+        'Bundled photo load'
+      );
+      if (errors.length > 0) {
+        showToast(`有 ${errors.length} 张随网页保存的作品图加载失败。`, 'warn');
       }
+      savedPhotoObjectUrls.push(...photos.map(({ objectUrl }) => objectUrl));
+      return photos.map(({ objectUrl, ...photo }) => photo);
     }
 
     // Restore uploaded photos, then fall back to the copies shipped with this page.
@@ -1241,18 +1281,28 @@
     let photoStorageAvailable = true;
     try {
       const savedPhotoSet = await readLockedPhotoSet();
-      if (Array.isArray(savedPhotoSet?.files) && savedPhotoSet.files.length > 0) {
-        for (const savedFile of savedPhotoSet.files) {
-          if (!(savedFile.blob instanceof Blob)) continue;
-          const objectUrl = URL.createObjectURL(savedFile.blob);
-          try {
-            const image = await loadPhotoImage(objectUrl);
-            savedPhotoObjectUrls.push(objectUrl);
-            restoredPhotos.push({ image, aspect: image.naturalWidth / Math.max(1, image.naturalHeight) });
-          } catch (error) {
-            URL.revokeObjectURL(objectUrl);
-            console.error('Saved photo restore error:', error);
-          }
+      if (Array.isArray(savedPhotoSet?.files) && savedPhotoSet.files.length > 0 && !isBundledPhotoSet(savedPhotoSet)) {
+        const { photos, errors } = await loadPhotoItems(
+          savedPhotoSet.files,
+          async (savedFile) => {
+            if (!(savedFile.blob instanceof Blob)) {
+              throw new Error('Saved photo does not contain a valid image blob.');
+            }
+            const objectUrl = URL.createObjectURL(savedFile.blob);
+            try {
+              const image = await loadPhotoImage(objectUrl);
+              savedPhotoObjectUrls.push(objectUrl);
+              return { image, aspect: image.naturalWidth / Math.max(1, image.naturalHeight) };
+            } catch (error) {
+              URL.revokeObjectURL(objectUrl);
+              throw error;
+            }
+          },
+          'Saved photo restore'
+        );
+        restoredPhotos.push(...photos);
+        if (errors.length > 0) {
+          showToast(`无法恢复 ${errors.length} 张本机保存的作品图。`, 'warn');
         }
       }
     } catch (error) {
@@ -1270,7 +1320,7 @@
       }
       if (restoredPhotos.length > 0 && photoStorageAvailable) {
         try {
-          await saveLockedPhotoSet(restoredPhotos.map(({ file }) => file));
+          await saveLockedPhotoSet(restoredPhotos.map(({ file }) => file), 'bundled');
         } catch (error) {
           console.error('Bundled photo persistence error:', error);
           showToast(`照片已随网页保留，但本机缓存失败：${error.message}`, 'warn');
