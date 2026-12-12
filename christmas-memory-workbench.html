@@ -142,60 +142,6 @@
       background: radial-gradient(circle at 50% 48%, transparent 58%, rgba(1, 2, 5, 0.68) 100%);
     }
 
-    .editor-toolbar {
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-    }
-
-    .editor-toolbar button {
-      color: #f5d78e;
-      border: 1px solid rgba(245, 215, 142, 0.35);
-      border-radius: 999px;
-      background: rgba(10, 14, 18, 0.88);
-      padding: 0.55rem 0.75rem;
-      font: inherit;
-      font-size: 0.75rem;
-      cursor: pointer;
-    }
-
-    .editor-toolbar button:hover {
-      background: rgba(245, 215, 142, 0.18);
-    }
-
-    [data-editable][contenteditable="plaintext-only"] {
-      user-select: text !important;
-      -webkit-user-select: text !important;
-      cursor: text;
-    }
-
-    .editing-copy [data-editable] {
-      outline: 1px dashed rgba(245, 215, 142, 0.8);
-      outline-offset: 3px;
-      border-radius: 3px;
-    }
-
-    .editing-copy [data-editable]:focus {
-      outline-style: solid;
-      background: rgba(245, 215, 142, 0.12);
-    }
-
-    .editing-copy header,
-    .editing-copy #gesture-hud {
-      pointer-events: auto;
-    }
-
-    #editor-status {
-      position: fixed;
-      top: 4.5rem;
-      right: 1rem;
-      z-index: 40;
-      max-width: min(28rem, calc(100vw - 2rem));
-      color: #f5d78e;
-      font-size: 0.75rem;
-      text-align: right;
-      text-shadow: 0 1px 5px #000;
-    }
   </style>
 </head>
 <body>
@@ -233,12 +179,6 @@
 
   <!-- Top Right Quick Action Bar -->
   <div class="fixed top-4 right-4 z-30 flex items-center gap-2">
-    <div class="editor-toolbar glass-panel rounded-full p-1.5" aria-label="网页文字编辑">
-      <button id="edit-copy-btn" type="button" aria-pressed="false">✎ 编辑文字</button>
-      <button id="save-copy-btn" type="button" hidden>保存</button>
-      <button id="cancel-copy-btn" type="button" hidden>取消</button>
-      <button id="reset-copy-btn" type="button">恢复默认</button>
-    </div>
     <div id="recording-badge" class="hidden glass-panel rounded-full px-3 py-1.5 flex items-center gap-2 text-xs text-rose-300 border-rose-500/40">
       <span class="w-2 h-2 rounded-full bg-rose-500 rec-dot"></span>
       <span id="recording-timer" class="font-mono">00:00</span>
@@ -2263,38 +2203,10 @@
 
     animate();
   </script>
-  <div id="editor-status" role="status" aria-live="polite"></div>
   <script>
     window.addEventListener('load', () => {
       const storageKey = 'christmas-memory-tree-editable-copy';
       const editableNodes = [...document.querySelectorAll('[data-editable]')];
-      const originalText = editableNodes.map((node) => node.textContent);
-      const editButton = document.getElementById('edit-copy-btn');
-      const saveButton = document.getElementById('save-copy-btn');
-      const cancelButton = document.getElementById('cancel-copy-btn');
-      const resetButton = document.getElementById('reset-copy-btn');
-      const status = document.getElementById('editor-status');
-      let beforeEdit = null;
-
-      const setEditing = (editing) => {
-        document.body.classList.toggle('editing-copy', editing);
-        editableNodes.forEach((node) => {
-          if (editing) node.setAttribute('contenteditable', 'plaintext-only');
-          else node.removeAttribute('contenteditable');
-        });
-        editButton.hidden = editing;
-        editButton.setAttribute('aria-pressed', String(editing));
-        saveButton.hidden = !editing;
-        cancelButton.hidden = !editing;
-      };
-
-      const showStatus = (message) => {
-        status.textContent = message;
-        window.setTimeout(() => {
-          if (status.textContent === message) status.textContent = '';
-        }, 3500);
-      };
-
       const storedText = localStorage.getItem(storageKey);
       if (storedText !== null) {
         const values = JSON.parse(storedText);
@@ -2308,59 +2220,14 @@
           'video-heading': '导出作品圣诞树游玩短片'
         };
         editableNodes.forEach((node, index) => {
-          if (Object.prototype.hasOwnProperty.call(requestedText, node.dataset.editable)) {
-            values[index] = requestedText[node.dataset.editable];
-          }
           node.textContent = values[index];
         });
-      }
-
-      editButton.addEventListener('click', () => {
-        beforeEdit = editableNodes.map((node) => node.textContent);
-        setEditing(true);
-        showStatus('点击带虚线框的文字即可编辑。修改会保存在此浏览器中。');
-      });
-
-      saveButton.addEventListener('click', () => {
-        const values = editableNodes.map((node) => node.textContent);
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(values));
-        } catch (error) {
-          showStatus(`保存失败：${error.message}`);
-          return;
-        }
-        beforeEdit = null;
-        setEditing(false);
-        showStatus('已保存到此浏览器。');
-      });
-
-      cancelButton.addEventListener('click', () => {
-        if (beforeEdit) {
-          editableNodes.forEach((node, index) => {
-            node.textContent = beforeEdit[index];
-          });
-        }
-        beforeEdit = null;
-        setEditing(false);
-        showStatus('已取消本次修改。');
-      });
-
-      resetButton.addEventListener('click', () => {
-        if (!window.confirm('恢复所有文字的默认内容？已保存的文字修改将被清除。')) return;
-        localStorage.removeItem(storageKey);
-        editableNodes.forEach((node, index) => {
-          node.textContent = originalText[index];
+        editableNodes.forEach((node) => {
+          if (Object.prototype.hasOwnProperty.call(requestedText, node.dataset.editable)) {
+            node.textContent = requestedText[node.dataset.editable];
+          }
         });
-        beforeEdit = null;
-        setEditing(false);
-        showStatus('已恢复默认内容。');
-      });
-
-      document.addEventListener('keydown', (event) => {
-        if (!document.body.classList.contains('editing-copy')) return;
-        if (event.key === 'Escape') cancelButton.click();
-        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) saveButton.click();
-      });
+      }
     }, { once: true });
   </script>
 </body>
